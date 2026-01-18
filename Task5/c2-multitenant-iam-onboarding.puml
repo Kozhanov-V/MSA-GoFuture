@@ -1,0 +1,72 @@
+@startuml Task5_C2_Multitenant_IAM_Onboarding
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(partner_admin, "Админ партнёра", "Управляет SSO/пользователями/настройками")
+Person(partner_ops, "Оператор партнёра", "Работает с поездками/водителями/отчётами")
+Person(gofuture_admin, "Админ GoFuture", "Управляет платформой/тенантами")
+Person(sre, "SRE", "Наблюдаемость/SLO/инциденты")
+
+System_Boundary(edge, "Edge") {
+  Container(waf, "WAF/DDoS", "Edge Security", "Периметр")
+  Container(api_gw, "API Gateway", "Ingress/Envoy", "AuthN, rate limit, routing, tenant context")
+}
+
+System_Boundary(iam, "IAM") {
+  Container(idp, "Identity Provider", "OIDC/SAML", "SSO, federation, token issuance")
+  Container(policy, "Policy Decision", "OPA/Policy Engine", "RBAC/ABAC решения (tenant/region/scopes)")
+}
+
+System_Boundary(control, "Tenant Control Plane") {
+  Container(onboarding_portal, "Partner Onboarding Portal/API", "Web/API", "Заявки, статусы, метаданные тенанта")
+  Container(provisioner, "Provisioning Orchestrator", "Workflow Engine", "Идемпотентный provisioning ресурсов")
+  Container(tenant_cfg, "Tenant Config Service", "Service", "Feature flags, quotas, region policy")
+  Container(iac_gitops, "IaC/GitOps Repo + Controller", "Terraform/ArgoCD", "Шаблоны ресурсов, применяет конфигурации")
+}
+
+System_Boundary(data_plane, "Tenant Data Plane (Regional Cells)") {
+  Container(booking, "Booking Service", "Service", "Tenant-aware: tenant_id обязательный")
+  Container(payments, "Payments Service", "Service", "Tenant-aware, strict isolation for Tier A")
+  Container(pricing, "Pricing Service", "Service", "Tenant configs + feature flags")
+  Container(driver, "Driver Service", "Service", "Tenant-aware")
+  Container(geo, "Geography Service", "Service", "Tenant-aware")
+  ContainerQueue(kafka, "Kafka", "Kafka", "Events, ACLs/quotas per tenant/tier")
+  ContainerDb(db_shared, "Shared DB (Tier B)", "PostgreSQL", "RLS/schema-per-tenant (non-critical)")
+  ContainerDb(db_dedicated, "Dedicated DBs (Tier A)", "PostgreSQL", "DB-per-tenant for PII/finance")
+}
+
+System_Boundary(obs, "Observability") {
+  Container(prom, "Prometheus", "Metrics", "Метрики с tenant_id/region_id labels")
+  Container(grafana, "Grafana", "Dashboards", "Per-tenant SLO + drill-down")
+  Container(loki, "Loki", "Logs", "Логи с tenant_id/trace_id")
+  Container(alerts, "Alertmanager", "Alerts", "Routing per tenant/team")
+}
+
+Rel(partner_ops, waf, "Use apps/portal", "HTTPS")
+Rel(waf, api_gw, "Forward traffic", "HTTPS")
+Rel(api_gw, idp, "Token introspection/JWKS", "HTTP")
+Rel(api_gw, policy, "Authorize (RBAC/ABAC)", "HTTP")
+Rel(api_gw, booking, "Route API", "HTTPS/gRPC")
+Rel(api_gw, payments, "Route API", "HTTPS/gRPC")
+Rel(booking, kafka, "Publish/consume", "Kafka")
+Rel(payments, db_dedicated, "Read/Write (Tier A)", "SQL")
+Rel(booking, db_shared, "Read/Write (Tier B)", "SQL")
+Rel(pricing, tenant_cfg, "Resolve tenant config/flags", "HTTP")
+
+Rel(api_gw, prom, "metrics", "Prometheus")
+Rel(booking, prom, "metrics (tenant_id label)", "Prometheus")
+Rel(booking, loki, "logs (tenant_id field)", "Loki")
+Rel(prom, grafana, "dashboards", "PromQL")
+Rel(prom, alerts, "alert rules", "Rules")
+Rel(alerts, sre, "notify", "Pager/Chat")
+
+Rel(gofuture_admin, onboarding_portal, "Create tenant / approve", "HTTPS")
+Rel(partner_admin, onboarding_portal, "Submit SSO metadata/config", "HTTPS")
+Rel(onboarding_portal, provisioner, "Start workflow", "API")
+Rel(provisioner, idp, "Create client/realm + federation", "Admin API")
+Rel(provisioner, iac_gitops, "Request infra changes", "PR/API")
+Rel(iac_gitops, data_plane, "Provision namespaces/DB/Kafka ACL", "Controllers")
+Rel(provisioner, tenant_cfg, "Write tenant config/quotas", "API")
+Rel(provisioner, grafana, "Provision dashboards", "API")
+Rel(provisioner, alerts, "Provision alert routes", "API")
+
+@enduml

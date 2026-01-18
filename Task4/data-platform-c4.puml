@@ -1,0 +1,92 @@
+@startuml Task4_Data_ML_BI_C4
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(data_scientist, "Data Scientist", "Обучает/валидирует модели")
+Person(analyst, "BI Analyst", "Строит отчёты и витрины")
+Person(sre, "SRE", "Сопровождает платформу данных")
+
+System_Boundary(msa, "GoFuture Microservices") {
+  Container(booking, "Booking Service", "Service", "Trips/Bookings")
+  Container(driver, "Driver Service", "Service", "Drivers/Statuses")
+  Container(pricing, "Pricing Service", "Service", "Surge/Quotes")
+  Container(payments, "Payments Service", "Service", "Payments")
+  Container(fraud, "Fraud Service", "Service", "Fraud")
+  Container(geo, "Geography Service", "Service", "Geo/ETA")
+}
+
+System_Boundary(event, "Event Platform (Task2)") {
+  ContainerQueue(kafka, "Kafka", "Kafka", "Domain events + CDC topics")
+  Container(schema, "Schema Registry", "SR", "Schemas + compatibility")
+  Container(connect, "Kafka Connect / Debezium", "Connect", "CDC/Outbox connectors")
+}
+
+System_Boundary(data, "Data Platform (Task4)") {
+  Container(flink, "Flink", "Stream Processing", "Real-time aggregates, feature calc, windowing")
+  Container(kstreams, "Kafka Streams (optional)", "Stream Processing", "Light transforms in services")
+
+  ContainerDb(lake, "Data Lake (Object Storage)", "S3/Yandex Object Storage", "RAW/CLEAN/CURATED datasets")
+  Container(iceberg, "Lakehouse Tables", "Iceberg/Delta", "ACID tables, time-travel, schema evolution")
+
+  Container(spark, "Spark", "Batch Processing", "Backfill, feature engineering, training datasets")
+
+  ContainerDb(clickhouse, "ClickHouse", "DWH", "Near-real-time + curated marts")
+  Container(datalens, "DataLens", "BI", "Dashboards/Reports")
+
+  Container(feature_offline, "Offline Feature Store", "Tables", "Features in lakehouse/CH")
+  ContainerDb(feature_online, "Online Feature Store", "Redis/Key-Value", "Low-latency online features")
+  Container(ml_train, "Training Pipelines", "ML Jobs", "Train/validate models on curated data")
+  Container(model_registry, "Model Registry", "MLflow-like", "Versioning/approval/metadata")
+  Container(model_serving, "Model Serving", "Online Inference", "gRPC/HTTP scoring endpoints")
+
+  Container(dq, "Data Quality Checks", "Great Expectations/Deequ", "DQ rules on RAW->CLEAN->CURATED")
+  Container(catalog, "Data Catalog", "DataHub/OpenMetadata", "Datasets, owners, glossary")
+  Container(lineage, "Lineage", "OpenLineage/Marquez", "Lineage of pipelines/models")
+}
+
+Rel(booking, kafka, "Publish domain events", "Kafka")
+Rel(driver, kafka, "Publish domain events", "Kafka")
+Rel(pricing, kafka, "Publish domain events", "Kafka")
+Rel(payments, kafka, "Publish domain events", "Kafka")
+Rel(fraud, kafka, "Publish domain events", "Kafka")
+Rel(geo, kafka, "Publish domain events", "Kafka")
+
+Rel(kafka, schema, "Schema lookup", "HTTP")
+Rel(booking, schema, "Register/validate schema", "HTTP")
+
+Rel(connect, booking, "CDC/outbox capture (logical)", "Debezium")
+Rel(connect, payments, "CDC/outbox capture (logical)", "Debezium")
+Rel(connect, kafka, "Publish CDC topics", "Kafka")
+
+Rel(kafka, flink, "Consume streams", "Kafka")
+Rel(flink, feature_online, "Update online features", "Redis protocol")
+Rel(flink, clickhouse, "Write real-time marts", "Insert/HTTP")
+Rel(flink, lake, "Write raw/clean events", "Files")
+
+Rel(lake, iceberg, "Managed tables", "Lakehouse")
+Rel(iceberg, spark, "Read curated/raw", "Files")
+Rel(spark, feature_offline, "Build offline features", "Tables")
+Rel(spark, clickhouse, "Load curated marts", "ETL")
+
+Rel(data_scientist, ml_train, "Run training/experiments", "UI/CLI")
+Rel(ml_train, feature_offline, "Read training features", "SQL/Files")
+Rel(ml_train, model_registry, "Register model", "HTTP")
+Rel(model_serving, model_registry, "Fetch approved model", "HTTP")
+Rel(pricing, model_serving, "Request pricing score", "gRPC/HTTP")
+Rel(fraud, model_serving, "Request fraud score", "gRPC/HTTP")
+Rel(model_serving, feature_online, "Read online features", "KV")
+
+Rel(analyst, datalens, "Build dashboards", "Web")
+Rel(datalens, clickhouse, "Query marts", "SQL")
+
+Rel(dq, lake, "Validate datasets", "Checks")
+Rel(dq, clickhouse, "Validate marts", "Checks")
+Rel(catalog, lake, "Catalog datasets", "Metadata")
+Rel(lineage, spark, "Collect lineage", "Events")
+Rel(lineage, flink, "Collect lineage", "Events")
+Rel(catalog, lineage, "Attach lineage", "Metadata")
+
+Rel(sre, dq, "Monitor DQ SLAs", "Dashboards/Alerts")
+Rel(sre, flink, "Operate streaming jobs", "Ops")
+Rel(sre, kafka, "Operate Kafka", "Ops")
+
+@enduml

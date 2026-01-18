@@ -1,0 +1,111 @@
+@startuml Task2_EventDriven_C2
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+
+Person(passenger, "Пассажир", "Mobile")
+Person(driver, "Водитель", "Mobile")
+Person(manager, "Корп. менеджер", "Web")
+Person(accountant, "Бухгалтер", "Admin")
+
+System_Ext(yandex_pay, "Яндекс Пэй", "Payments")
+System_Ext(yandex_maps, "Яндекс Карты", "Geo/Routes")
+System_Ext(fcm, "FCM", "Push")
+System_Ext(apns, "APNs", "Push")
+System_Ext(huawei_push, "Huawei Push", "Push")
+System_Ext(bank_api, "Bank API", "Payouts")
+
+System_Boundary(gofuture, "GoFuture Platform (Event-Driven)") {
+
+  Container(api_gw, "API Gateway / Strangler", "Ingress/Envoy", "Единая точка входа, auth/rate-limit, routing")
+
+  Container(booking_svc, "Booking Service (Orchestrator)", "Service", "Trip lifecycle + Saga orchestration")
+  Container(driver_svc, "Driver Service", "Service", "Driver profile/status")
+  Container(geo_svc, "Geography Service", "Service", "Geo search, routes, ETA")
+  Container(pricing_svc, "Pricing Service", "Service", "Surge + quote")
+  Container(payments_svc, "Payments Service", "Service", "Auth/capture payments")
+  Container(payouts_svc, "Payouts Service", "Service", "Driver payouts/ledger")
+  Container(notify_svc, "Notification Service", "Service", "Push notifications")
+  Container(fraud_svc, "Fraud Service", "Service", "Fraud scoring/verdicts")
+  Container(analytics_collector, "Analytics Collector", "Service", "Consume domain events to data platform")
+
+  ContainerQueue(kafka, "Kafka Cluster (region-aware topics)", "Kafka", "Event bus, commands/events/retry/dlq")
+  Container(schema_registry, "Schema Registry", "Confluent SR", "Schema/compatibility, versioning")
+  Container(kafka_connect, "Kafka Connect", "Connect/Debezium", "Outbox/CDC, sink/source connectors")
+
+  Container(flink, "Flink Cluster", "Flink", "Real-time processing (hot zones, surge windows, ops views)")
+  Container(kstreams, "Kafka Streams Apps", "Kafka Streams", "Light transforms/state stores in services")
+
+  ContainerDb(db_booking, "Booking DB", "PostgreSQL", "Trips/bookings + outbox")
+  ContainerDb(db_payments, "Payments DB", "PostgreSQL", "Payments + outbox")
+  ContainerDb(db_driver, "Driver DB", "PostgreSQL", "Drivers")
+  ContainerDb(db_pricing, "Pricing DB", "PostgreSQL", "Rules")
+  ContainerDb(db_geo, "Geo Index", "Elasticsearch", "Geo search index")
+  ContainerDb(redis, "Redis", "Redis", "Hot cache / rate-limits")
+
+  Container(prom, "Prometheus", "Metrics", "Scrape exporters/JMX, app metrics")
+  Container(grafana, "Grafana", "Dashboards", "SLO/RED + Kafka/Flink dashboards")
+  Container(loki, "Loki", "Logs", "Central logs")
+  Container(alerts, "Alertmanager", "Alerts", "Paging/notifications")
+}
+
+Rel(passenger, api_gw, "HTTPS")
+Rel(driver, api_gw, "HTTPS")
+Rel(manager, api_gw, "HTTPS")
+Rel(accountant, api_gw, "HTTPS")
+
+Rel(api_gw, booking_svc, "Trip APIs", "HTTPS/gRPC")
+Rel(api_gw, driver_svc, "Driver APIs", "HTTPS/gRPC")
+Rel(api_gw, geo_svc, "Geo APIs", "HTTPS/gRPC")
+Rel(api_gw, pricing_svc, "Quote APIs", "HTTPS/gRPC")
+Rel(api_gw, payments_svc, "Payments APIs", "HTTPS/gRPC")
+
+' --- DB + outbox ---
+Rel(booking_svc, db_booking, "Write trip + outbox", "SQL Tx")
+Rel(payments_svc, db_payments, "Write payment + outbox", "SQL Tx")
+Rel(driver_svc, db_driver, "Read/Write", "SQL")
+Rel(pricing_svc, db_pricing, "Read/Write", "SQL")
+Rel(geo_svc, db_geo, "Index/query", "HTTP")
+Rel(pricing_svc, redis, "Rules cache", "TCP")
+Rel(geo_svc, redis, "Hot cache", "TCP")
+
+Rel(kafka_connect, db_booking, "Read outbox/CDC", "Debezium")
+Rel(kafka_connect, db_payments, "Read outbox/CDC", "Debezium")
+Rel(kafka_connect, kafka, "Publish events", "Kafka")
+
+Rel(booking_svc, kafka, "Publish commands/events (non-critical allowed)", "Kafka")
+Rel(driver_svc, kafka, "Publish events", "Kafka")
+Rel(pricing_svc, kafka, "Consume commands + publish results", "Kafka")
+Rel(payments_svc, kafka, "Consume commands + publish results", "Kafka")
+Rel(fraud_svc, kafka, "Consume checks + publish verdicts", "Kafka")
+Rel(notify_svc, kafka, "Consume NotificationRequested", "Kafka")
+Rel(analytics_collector, kafka, "Consume all domain events", "Kafka")
+
+Rel(kafka, schema_registry, "Schema lookup", "HTTP")
+Rel(booking_svc, schema_registry, "Register/read schema", "HTTP")
+Rel(pricing_svc, schema_registry, "Register/read schema", "HTTP")
+
+Rel(flink, kafka, "Consume/produce streams", "Kafka")
+Rel(kstreams, kafka, "Consume/produce streams", "Kafka")
+
+Rel(geo_svc, yandex_maps, "Routes/ETA", "HTTPS")
+Rel(payments_svc, yandex_pay, "Authorize/Capture", "HTTPS")
+Rel(payouts_svc, bank_api, "Payouts", "HTTPS")
+
+Rel(notify_svc, fcm, "Push", "HTTPS")
+Rel(notify_svc, apns, "Push", "HTTPS")
+Rel(notify_svc, huawei_push, "Push", "HTTPS")
+
+Rel(kafka, prom, "JMX metrics via exporter", "Prometheus")
+Rel(flink, prom, "Job metrics", "Prometheus")
+Rel(kafka_connect, prom, "Connector metrics", "Prometheus")
+Rel(booking_svc, prom, "App metrics (RED)", "Prometheus")
+Rel(payments_svc, prom, "App metrics (RED)", "Prometheus")
+
+Rel(prom, grafana, "Dashboards", "PromQL")
+Rel(prom, alerts, "Alerts", "Rules")
+
+Rel(booking_svc, loki, "Logs", "Loki")
+Rel(payments_svc, loki, "Logs", "Loki")
+Rel(kafka_connect, loki, "Logs", "Loki")
+Rel(flink, loki, "Logs", "Loki")
+
+@enduml
