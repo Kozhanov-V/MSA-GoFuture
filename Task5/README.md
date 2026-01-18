@@ -1,0 +1,4 @@
+- дизайн мультитенантной платформы (изоляция, IAM, onboarding, мониторинг) (`ADR-Design-Multitenancy-IAM.md`)
+- модель ролей и доступов (`ADR-Roles-Access-Model.md`)
+- C2 диаграмма с потоками онбординга и IAM (`c2-multitenant-iam-onboarding.puml`)
+- детализация control-plane (C3) (`c3-tenant-control-plane.puml`).

@@ -1,0 +1,4 @@
+- обоснование multi-region и механизмов защиты/маршрутизации (`ADR-Global-Deployment.md`)
+- обновлённая C2 диаграмма с WAF/Firewall и регионами (`global-c2-security-multiregion.puml`)
+- схема failover (`failover-c4.puml`) 
+- схема репликаций DB/Kafka (`replication-scheme.puml`).

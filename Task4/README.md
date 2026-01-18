@@ -1,0 +1,2 @@
+- C4 диаграмма пайплайна данных из микросервисов в streaming/batch витрины BI и ML-слой (`data-platform-c4.puml`)
+- единый ADR по механизмам Data Quality (контракты, DQ-checks, SLA, lineage, PII) (`ADR-Data-Quality.md`).
